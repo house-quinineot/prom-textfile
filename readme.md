@@ -221,7 +221,7 @@ Root scenario test (CI only: needs passwordless sudo, writes `/var/lib/prom-text
 tests/root_scenario.sh
 ```
 
-Windows integration test (PowerShell 7): downloads windows_exporter (sha256 verified), starts two instances, and checks that the output is read by the textfile collector without errors (`windows_textfile_scrape_error 0`), with UTF-8 labels and LF line endings. It covers cron mode run twice (so a file the exporter is reading gets replaced) and daemon mode. Uses ports 19182/19183:
+Windows integration test (PowerShell 7): downloads windows_exporter (sha256 verified), starts two instances, and checks that the output is read by the textfile collector without errors (`windows_exporter_collector_success{collector="textfile"} 1`, and a `windows_textfile_mtime_seconds` for every file), with UTF-8 labels and LF line endings. It covers cron mode run twice (so a file the exporter is reading gets replaced) and daemon mode. Uses ports 19182/19183:
 
 ```powershell
 pwsh tests/integration_windows.ps1

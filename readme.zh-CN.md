@@ -221,7 +221,7 @@ root 场景测试（只在 CI 跑：需要免密 sudo，会写 `/var/lib/prom-te
 tests/root_scenario.sh
 ```
 
-Windows 集成测试（PowerShell 7）：下载 windows_exporter（校验 sha256）并启动两个实例，验证输出能被 textfile collector 正常读取（`windows_textfile_scrape_error 0`），中文 label 为 UTF-8、换行为 LF。覆盖 cron 模式跑两次（exporter 正在读的文件也要能替换）和 daemon 模式。占用端口 19182/19183：
+Windows 集成测试（PowerShell 7）：下载 windows_exporter（校验 sha256）并启动两个实例，验证输出能被 textfile collector 正常读取（`windows_exporter_collector_success{collector="textfile"} 1`，每个文件都有 `windows_textfile_mtime_seconds`），中文 label 为 UTF-8、换行为 LF。覆盖 cron 模式跑两次（exporter 正在读的文件也要能替换）和 daemon 模式。占用端口 19182/19183：
 
 ```powershell
 pwsh tests/integration_windows.ps1

@@ -31,8 +31,14 @@ function Assert-Match($lines, $pattern, $msg) {
 
 function Check-Scrape {
     $lines = Get-Scrape
-    $err = $lines | Where-Object { $_ -match '^windows_textfile_scrape_error ' }
-    if ($err -ne 'windows_textfile_scrape_error 0') { Fail "textfile scrape error: $err" }
+    # windows_exporter 没有 scrape_error 指标：textfile 读取出错时 collector_success 为 0，出错的文件没有 mtime
+    $ok = $lines | Where-Object { $_ -match '^windows_exporter_collector_success\{collector="textfile"\} ' }
+    if ($ok -ne 'windows_exporter_collector_success{collector="textfile"} 1') {
+        Fail "textfile collector failed: $ok`n$(($lines | Where-Object { $_ -match 'textfile' }) -join "`n")"
+    }
+    foreach ($f in Get-ChildItem "$Work\textfile" -Filter '*.prom') {
+        Assert-Match $lines ('^windows_textfile_mtime_seconds\{file="' + [regex]::Escape($f.Name) + '"') "no mtime for $($f.Name)"
+    }
     Assert-Match $lines '^prom_textfile_job_up\{[^}]*prom_cronjob_name="win"[^}]*\} 1$' 'job_up for win != 1'
     Assert-Match $lines '^prom_textfile_job_up\{[^}]*prom_cronjob_name="down"[^}]*\} 0$' 'job_up for down != 0'
     # exporter 输出时 label 按名字排序
