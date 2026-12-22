@@ -43,7 +43,8 @@ function Check-Scrape {
     Assert-Match $lines '^prom_textfile_job_up\{[^}]*prom_cronjob_name="down"[^}]*\} 0$' 'job_up for down != 0'
     # exporter 输出时 label 按名字排序
     Assert-Match $lines '^windows_cpu_time_total\{[^}]*env="it",exported_mode="idle",host="主机",mode="custom"' `
-        'custom labels / exported_mode missing on windows_cpu_time_total'
+        ("custom labels / exported_mode missing on windows_cpu_time_total, got:`n" + `
+         (($lines | Where-Object { $_ -match '^windows_cpu_time_total' } | Select-Object -First 3) -join "`n"))
     $n = @($lines | Where-Object { $_ -match 'prom_cronjob_name="win"' }).Count
     if ($n -lt 20) { Fail "only $n relabeled windows metrics" }
     Write-Host "ok: $n relabeled windows metrics"

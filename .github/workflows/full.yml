@@ -56,11 +56,12 @@ jobs:
       - name: Unit tests
         run: python -m unittest discover -s tests -v
 
-  # macOS arm64 runner 经常排不上队：所有 python 版本的单元测试和集成测试放在一个 job 里依次跑
+  # macOS arm64（macos-latest）runner 在 fork 上多次排不上队，改用 Intel runner；
+  # 所有 python 版本的单元测试和集成测试放在一个 job 里依次跑，只占一个 runner
   macos:
-    name: macos-latest all python versions + integration
+    name: macos-15-intel all python versions + integration
     needs: python-versions
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5

@@ -243,7 +243,7 @@ GitHub Actions workflows are in `.github/workflows/`:
 | Dimension | Coverage |
 |---|---|
 | Python versions | Every minor version from 3.8 to the latest stable release (`actions/setup-python`). The list is read at run time from setup-python's [versions manifest](https://github.com/actions/python-versions), so a new release is tested as soon as it is available; currently 3.8–3.15 |
-| Operating systems | `ubuntu-24.04`, `macos-latest` (arm64), `windows-latest`, each with every Python version above |
+| Operating systems | `ubuntu-24.04`, `macos-15-intel`, `windows-latest`, each with every Python version above |
 | Linux distributions | The latest stable release of each: Ubuntu 26.04, Debian 13, RHEL UBI 10, Fedora latest, Amazon Linux 2023, openSUSE Leap 16.0 / Tumbleweed |
 
 Distribution tests run in containers with the distribution's own packaged `python3`.

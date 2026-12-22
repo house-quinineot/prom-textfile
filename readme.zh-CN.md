@@ -243,7 +243,7 @@ GitHub Actions 配置在 `.github/workflows/`：
 | 维度 | 覆盖 |
 |---|---|
 | Python 版本 | 3.8 到最新正式版的每个小版本（`actions/setup-python`）。版本列表在运行时从 setup-python 的 [versions manifest](https://github.com/actions/python-versions) 读取，新的正式版可用后自动加入测试；目前为 3.8–3.15 |
-| 操作系统 | `ubuntu-24.04`、`macos-latest`（arm64）、`windows-latest`，每个系统上跑上面所有 Python 版本 |
+| 操作系统 | `ubuntu-24.04`、`macos-15-intel`、`windows-latest`，每个系统上跑上面所有 Python 版本 |
 | Linux 发行版 | 每个发行版最新的稳定版本：Ubuntu 26.04、Debian 13、RHEL UBI 10、Fedora latest、Amazon Linux 2023、openSUSE Leap 16.0 / Tumbleweed |
 
 发行版测试在容器中运行，使用发行版自带的 `python3`。
