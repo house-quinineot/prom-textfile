@@ -231,9 +231,9 @@ GitHub Actions 配置在 `.github/workflows/`：
 | 维度 | 覆盖 |
 |---|---|
 | Python 版本 | 3.8 到最新正式版的每个小版本（`actions/setup-python`）。版本列表在运行时从 setup-python 的 [versions manifest](https://github.com/actions/python-versions) 读取，新的正式版可用后自动加入测试；目前为 3.8–3.15 |
-| Linux 发行版 | Ubuntu 22.04 / 24.04、Debian 12 / 13、RHEL UBI 8 / 9 / 10、Fedora latest、Amazon Linux 2023、openSUSE Leap 15.6 / Tumbleweed |
+| Linux 发行版 | 每个发行版最新的稳定版本：Ubuntu 26.04、Debian 13、RHEL UBI 10、Fedora latest、Amazon Linux 2023、openSUSE Leap 16.0 / Tumbleweed |
 
-发行版测试在容器中运行，使用发行版自带的 `python3`（UBI 8 和 Leap 15.6 使用 `python3.11`）。
+发行版测试在容器中运行，使用发行版自带的 `python3`。
 
 来自 fork 的 pull request，首次运行 workflow 需要仓库维护者在 PR 页面批准。
 
