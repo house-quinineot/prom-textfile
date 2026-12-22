@@ -146,6 +146,11 @@ mkdir "$WORK/data-basic"
 PIDS+=($!)
 python3 "$ROOT/tests/bearer_proxy.py" 19092 http://127.0.0.1:19090 "$TOKEN" &
 PIDS+=($!)
+# 不带 token 返回 401：只等端口开始监听
+for _ in $(seq 1 100); do
+  [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:19092/api/v1/write)" = "401" ] && break
+  sleep 0.2
+done
 wait_up http://127.0.0.1:19091/-/ready -u "$BASIC_USER:$BASIC_PASS"
 [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:19091/-/ready)" = "401" ] \
   || fail "basic auth prometheus accepts requests without auth"

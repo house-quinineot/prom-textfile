@@ -41,10 +41,10 @@ function Check-Scrape {
     }
     Assert-Match $lines '^prom_textfile_job_up\{[^}]*prom_cronjob_name="win"[^}]*\} 1$' 'job_up for win != 1'
     Assert-Match $lines '^prom_textfile_job_up\{[^}]*prom_cronjob_name="down"[^}]*\} 0$' 'job_up for down != 0'
-    # exporter 输出时 label 按名字排序
-    Assert-Match $lines '^windows_cpu_time_total\{[^}]*env="it",exported_mode="idle",host="主机",mode="custom"' `
-        ("custom labels / exported_mode missing on windows_cpu_time_total, got:`n" + `
-         (($lines | Where-Object { $_ -match '^windows_cpu_time_total' } | Select-Object -First 3) -join "`n"))
+    # exporter 输出时 label 按名字排序；0.30 起指标名为 windows_cpu_time_seconds_total，之前为 windows_cpu_time_total
+    Assert-Match $lines '^windows_cpu_time(_seconds)?_total\{[^}]*env="it",exported_mode="idle",host="主机",mode="custom"' `
+        ("custom labels / exported_mode missing on windows_cpu_time_seconds_total, got:`n" + `
+         (($lines | Where-Object { $_ -match '^windows_cpu_' } | Select-Object -First 3) -join "`n"))
     $n = @($lines | Where-Object { $_ -match 'prom_cronjob_name="win"' }).Count
     if ($n -lt 20) { Fail "only $n relabeled windows metrics" }
     Write-Host "ok: $n relabeled windows metrics"
@@ -70,7 +70,7 @@ try {
     Wait-Up http://127.0.0.1:19183/metrics
     Wait-Up http://127.0.0.1:19182/metrics
 
-    # 配置文件 utf-8 无 BOM，含中文 label；mode 与 windows_cpu_time_total 自带的 mode 冲突，原值应改名为 exported_mode
+    # 配置文件 utf-8 无 BOM，含中文 label；mode 与 windows_cpu_time_seconds_total 自带的 mode 冲突，原值应改名为 exported_mode
     $conf = @"
 [DEFAULT]
 labels : env=it,host=主机
