@@ -6,7 +6,7 @@ English | [中文](readme.zh-CN.md)
 
 Scrape every exporter on the local host and write the metrics into the node exporter textfile directory, so Prometheus gets all metrics of a machine from a single scrape. Jobs can also push their metrics directly to a remote Prometheus via remote write.
 
-The script only uses the Python 3 standard library; no extra modules are needed. Requires Python 3.8+ on Linux. On RHEL 8 and openSUSE Leap 15, where the default `python3` is 3.6, install the distro's `python3.11` (RHEL 8) / `python311` (Leap 15) package and run the script with `python3.11`.
+The script only uses the Python 3 standard library; no extra modules are needed. Requires Python 3.8+ on Linux, macOS or Windows. On Windows it writes into the windows_exporter textfile directory, see [Windows](#windows). On RHEL 8 and openSUSE Leap 15, where the default `python3` is 3.6, install the distro's `python3.11` (RHEL 8) / `python311` (Leap 15) package and run the script with `python3.11`.
 
 Run it as a daemon under supervisor or systemd, or periodically as a cron job / systemd timer.
 
@@ -23,11 +23,13 @@ python3 prom-textfile.py -c /etc/prom-textfile -p /var/lib/prometheus/node-expor
 | Option | Default | Description |
 |---|---|---|
 | `-c, --config_path` | `/etc/prom-textfile` | A config file, or a directory whose `*.ini` files are all loaded |
-| `-p, --prometheus_node_exporter_textfile_path` | `/var/lib/prometheus/node-exporter` | node exporter textfile directory |
+| `-p, --prometheus_node_exporter_textfile_path` | `/var/lib/prometheus/node-exporter` | node exporter / windows_exporter textfile directory |
 | `-s, --state_path` | `/var/lib/prom-textfile/state` | Run counter files for cron mode |
 | `-b, --buffer_path` | `/var/lib/prom-textfile/buffer` | Remote write buffer directory |
 | `--daemon` | | Keep running and scrape every `interval`; without it, run once and exit (cron mode) |
 | `--debug` | | Debug logging |
+
+These are the Linux and macOS defaults; see [Windows](#windows) for the Windows defaults.
 
 # config
 
@@ -197,7 +199,7 @@ Unit tests, Python 3 standard library only:
 python3 -m unittest discover -s tests -v
 ```
 
-Integration test: downloads node_exporter (sha256 verified), starts three instances, and checks that the output of both cron and daemon mode is read by the textfile collector without errors (`node_textfile_scrape_error 0`). The third instance requires https, a client certificate and Basic auth; scraping it with the right settings, including TLS 1.2 only and TLS 1.3 only, must work, and with a wrong password, no client certificate or an untrusted CA must fail. The test certificates are in `tests/certs` (regenerate with `tests/certs/gen.sh`; their keys are public, use them only for tests). Requires linux amd64, bash, curl and htpasswd (apache2-utils / httpd-tools), and uses ports 19100/19101/19102:
+Integration test: downloads node_exporter (sha256 verified), starts three instances, and checks that the output of both cron and daemon mode is read by the textfile collector without errors (`node_textfile_scrape_error 0`). The third instance requires https, a client certificate and Basic auth; scraping it with the right settings, including TLS 1.2 only and TLS 1.3 only, must work, and with a wrong password, no client certificate or an untrusted CA must fail. The test certificates are in `tests/certs` (regenerate with `tests/certs/gen.sh`; their keys are public, use them only for tests). Requires Linux or macOS (amd64 / arm64), bash, curl and htpasswd (apache2-utils / httpd-tools; included in macOS), and uses ports 19100/19101/19102:
 
 ```sh
 tests/integration.sh
@@ -219,6 +221,14 @@ Root scenario test (CI only: needs passwordless sudo, writes `/var/lib/prom-text
 tests/root_scenario.sh
 ```
 
+Windows integration test (PowerShell 7): downloads windows_exporter (sha256 verified), starts two instances, and checks that the output is read by the textfile collector without errors (`windows_textfile_scrape_error 0`), with UTF-8 labels and LF line endings. It covers cron mode run twice (so a file the exporter is reading gets replaced) and daemon mode. Uses ports 19182/19183:
+
+```powershell
+pwsh tests/integration_windows.ps1
+# windows_exporter version, default 0.32.2
+$env:WINDOWS_EXPORTER_VERSION = '0.32.2'; pwsh tests/integration_windows.ps1
+```
+
 # CI
 
 GitHub Actions workflows are in `.github/workflows/`:
@@ -226,13 +236,14 @@ GitHub Actions workflows are in `.github/workflows/`:
 | Workflow | Trigger | Runs |
 |---|---|---|
 | `test.yml` | Push to non-main branches | Syntax check + unit tests on the latest stable Python |
-| `full.yml` | Every pull request, push to main, manual (workflow_dispatch) | Unit tests on each Python version and each Linux distribution (below), then the node_exporter and remote write integration tests |
+| `full.yml` | Every pull request, push to main, manual (workflow_dispatch) | Unit tests on each Python version (on Ubuntu, macOS and Windows) and each Linux distribution (below), then the integration tests: node_exporter and remote write on Linux and macOS, windows_exporter on Windows |
 
 `full.yml` test matrix:
 
 | Dimension | Coverage |
 |---|---|
 | Python versions | Every minor version from 3.8 to the latest stable release (`actions/setup-python`). The list is read at run time from setup-python's [versions manifest](https://github.com/actions/python-versions), so a new release is tested as soon as it is available; currently 3.8–3.15 |
+| Operating systems | `ubuntu-24.04`, `macos-latest` (arm64), `windows-latest`, each with every Python version above |
 | Linux distributions | The latest stable release of each: Ubuntu 26.04, Debian 13, RHEL UBI 10, Fedora latest, Amazon Linux 2023, openSUSE Leap 16.0 / Tumbleweed |
 
 Distribution tests run in containers with the distribution's own packaged `python3`.
@@ -387,6 +398,92 @@ sudo systemctl stop prom-textfile.service prom-textfile.timer
 sudo rm -f /usr/lib/systemd/system/prom-textfile.timer
 sudo rm -f /usr/lib/systemd/system/prom-textfile.service
 sudo systemctl daemon-reload
+```
+
+## Windows
+
+Scrape the local exporters and write into the [windows_exporter](https://github.com/prometheus-community/windows_exporter) textfile directory. Install Python 3 for all users, so the `SYSTEM` account can run it. Run PowerShell as administrator:
+
+```powershell
+New-Item -ItemType Directory -Force "$env:ProgramFiles\prom-textfile", "$env:ProgramData\prom-textfile" | Out-Null
+Invoke-WebRequest 'https://raw.githubusercontent.com/yaule/prom-textfile/main/prom-textfile.py' `
+  -OutFile "$env:ProgramFiles\prom-textfile\prom-textfile.py"
+```
+
+Put the `*.ini` config files in `%ProgramData%\prom-textfile`, saved as UTF-8.
+
+Defaults on Windows:
+
+| Option | Default |
+|---|---|
+| `-c` | `%ProgramData%\prom-textfile` |
+| `-p` | `%ProgramFiles%\windows_exporter\textfile_inputs` (windows_exporter's default `--collector.textfile.directories`) |
+| `-s` | `%ProgramData%\prom-textfile\state` |
+| `-b` | `%ProgramData%\prom-textfile\buffer` |
+
+The textfile collector must be enabled in windows_exporter, e.g. `--collectors.enabled=[defaults],textfile`.
+
+### install as a scheduled task
+
+Starts at boot as `SYSTEM` in daemon mode, and restarts every minute if it stops:
+
+```powershell
+$python = (Get-Command python).Source
+$action = New-ScheduledTaskAction -Execute $python `
+  -Argument "`"$env:ProgramFiles\prom-textfile\prom-textfile.py`" --daemon"
+$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) `
+  -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
+Register-ScheduledTask -TaskName prom-textfile -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup) `
+  -Settings $settings -User SYSTEM -RunLevel Highest
+Start-ScheduledTask -TaskName prom-textfile
+```
+
+### remove
+
+```powershell
+Stop-ScheduledTask -TaskName prom-textfile
+Unregister-ScheduledTask -TaskName prom-textfile -Confirm:$false
+Remove-Item -Recurse -Force "$env:ProgramFiles\prom-textfile", "$env:ProgramData\prom-textfile"
+```
+
+## macOS launchd
+
+The defaults are the same as on Linux. Set `-p` to the directory given to node exporter's `--collector.textfile.directory`. `/usr/bin/python3` comes with the Xcode Command Line Tools; a Homebrew `python3` also works.
+
+### install
+
+```sh
+sudo mkdir -p /etc/prom-textfile /usr/local/bin
+sudo curl -L 'https://raw.githubusercontent.com/yaule/prom-textfile/main/prom-textfile.py' -o /usr/local/bin/prom-textfile
+sudo chmod +x /usr/local/bin/prom-textfile
+sudo tee /Library/LaunchDaemons/prom-textfile.plist <<-EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>prom-textfile</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/python3</string>
+    <string>/usr/local/bin/prom-textfile</string>
+    <string>--daemon</string>
+    <string>-p</string>
+    <string>/var/lib/prometheus/node-exporter</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardErrorPath</key><string>/var/log/prom-textfile.log</string>
+</dict>
+</plist>
+EOF
+sudo launchctl bootstrap system /Library/LaunchDaemons/prom-textfile.plist
+```
+
+### remove
+
+```sh
+sudo launchctl bootout system/prom-textfile
+sudo rm -rf /etc/prom-textfile /usr/local/bin/prom-textfile /Library/LaunchDaemons/prom-textfile.plist
 ```
 
 # license

@@ -6,7 +6,7 @@
 
 获取本机里所有exporter 监控数据写入到本地的node exporter textfile目录下，prometheus获取一次就可以拿到所有的机器的全部监控。
 
-本脚本使用python3默认模块，无需安装python其他模块。需要 Linux 和 Python 3.8 及以上；RHEL 8、openSUSE Leap 15 默认的 `python3` 是 3.6，请安装发行版自带的 `python3.11`（RHEL 8）/ `python311`（Leap 15）包，并用 `python3.11` 运行。
+本脚本使用python3默认模块，无需安装python其他模块。需要 Python 3.8 及以上，支持 Linux、macOS、Windows；Windows 上写入 windows_exporter 的 textfile 目录，见 [Windows](#windows)。RHEL 8、openSUSE Leap 15 默认的 `python3` 是 3.6，请安装发行版自带的 `python3.11`（RHEL 8）/ `python311`（Leap 15）包，并用 `python3.11` 运行。
 
 可以使用supervisor或systemd来启动或管理进程。也可以定时任务
 
@@ -23,11 +23,13 @@ python3 prom-textfile.py -c /etc/prom-textfile -p /var/lib/prometheus/node-expor
 | 参数 | 默认值 | 说明 |
 |---|---|---|
 | `-c, --config_path` | `/etc/prom-textfile` | 单个配置文件，或配置目录（读取其中所有 `*.ini`） |
-| `-p, --prometheus_node_exporter_textfile_path` | `/var/lib/prometheus/node-exporter` | node exporter textfile 目录 |
+| `-p, --prometheus_node_exporter_textfile_path` | `/var/lib/prometheus/node-exporter` | node exporter / windows_exporter textfile 目录 |
 | `-s, --state_path` | `/var/lib/prom-textfile/state` | cron 模式的运行计数文件目录 |
 | `-b, --buffer_path` | `/var/lib/prom-textfile/buffer` | remote write 缓存目录 |
 | `--daemon` | | 常驻运行，按 `interval` 循环；不加则跑一次退出（cron 模式） |
 | `--debug` | | debug 日志 |
+
+以上是 Linux 和 macOS 的默认值，Windows 的默认值见 [Windows](#windows)。
 
 # config
 
@@ -197,7 +199,7 @@ remote write 状态写到本地 textfile `<prom_file_name>_remote_write.prom`，
 python3 -m unittest discover -s tests -v
 ```
 
-集成测试，会下载 node_exporter（校验 sha256）并启动三个实例，验证 cron/daemon 两种模式的输出能被 textfile collector 正常读取（`node_textfile_scrape_error 0`）。第三个实例要求 https、客户端证书和 Basic auth：配置正确时能抓到（包括只用 TLS 1.2、只用 TLS 1.3），密码错误、没有客户端证书、CA 不匹配时失败。测试证书在 `tests/certs`（用 `tests/certs/gen.sh` 重新生成；私钥是公开的，只用于测试）。需要 linux amd64、bash、curl、htpasswd（apache2-utils / httpd-tools），占用端口 19100/19101/19102：
+集成测试，会下载 node_exporter（校验 sha256）并启动三个实例，验证 cron/daemon 两种模式的输出能被 textfile collector 正常读取（`node_textfile_scrape_error 0`）。第三个实例要求 https、客户端证书和 Basic auth：配置正确时能抓到（包括只用 TLS 1.2、只用 TLS 1.3），密码错误、没有客户端证书、CA 不匹配时失败。测试证书在 `tests/certs`（用 `tests/certs/gen.sh` 重新生成；私钥是公开的，只用于测试）。需要 Linux 或 macOS（amd64 / arm64）、bash、curl、htpasswd（apache2-utils / httpd-tools；macOS 自带），占用端口 19100/19101/19102：
 
 ```sh
 tests/integration.sh
@@ -219,6 +221,14 @@ root 场景测试（只在 CI 跑：需要免密 sudo，会写 `/var/lib/prom-te
 tests/root_scenario.sh
 ```
 
+Windows 集成测试（PowerShell 7）：下载 windows_exporter（校验 sha256）并启动两个实例，验证输出能被 textfile collector 正常读取（`windows_textfile_scrape_error 0`），中文 label 为 UTF-8、换行为 LF。覆盖 cron 模式跑两次（exporter 正在读的文件也要能替换）和 daemon 模式。占用端口 19182/19183：
+
+```powershell
+pwsh tests/integration_windows.ps1
+# 指定 windows_exporter 版本，默认 0.32.2
+$env:WINDOWS_EXPORTER_VERSION = '0.32.2'; pwsh tests/integration_windows.ps1
+```
+
 # CI
 
 GitHub Actions 配置在 `.github/workflows/`：
@@ -226,13 +236,14 @@ GitHub Actions 配置在 `.github/workflows/`：
 | workflow | 触发 | 内容 |
 |---|---|---|
 | `test.yml` | push 到非 main 分支 | 最新正式版 Python 语法检查 + 单元测试 |
-| `full.yml` | 所有 pull request、push 到 main、手动触发（workflow_dispatch） | 按 Python 版本和 Linux 发行版分别跑单元测试（见下表），全部通过后跑 node_exporter 和 remote write 集成测试 |
+| `full.yml` | 所有 pull request、push 到 main、手动触发（workflow_dispatch） | 按 Python 版本（Ubuntu、macOS、Windows 上各跑一遍）和 Linux 发行版分别跑单元测试（见下表），通过后跑集成测试：Linux 和 macOS 上跑 node_exporter 和 remote write，Windows 上跑 windows_exporter |
 
 `full.yml` 测试矩阵：
 
 | 维度 | 覆盖 |
 |---|---|
 | Python 版本 | 3.8 到最新正式版的每个小版本（`actions/setup-python`）。版本列表在运行时从 setup-python 的 [versions manifest](https://github.com/actions/python-versions) 读取，新的正式版可用后自动加入测试；目前为 3.8–3.15 |
+| 操作系统 | `ubuntu-24.04`、`macos-latest`（arm64）、`windows-latest`，每个系统上跑上面所有 Python 版本 |
 | Linux 发行版 | 每个发行版最新的稳定版本：Ubuntu 26.04、Debian 13、RHEL UBI 10、Fedora latest、Amazon Linux 2023、openSUSE Leap 16.0 / Tumbleweed |
 
 发行版测试在容器中运行，使用发行版自带的 `python3`。
@@ -387,6 +398,92 @@ sudo systemctl stop prom-textfile.service prom-textfile.timer
 sudo rm -f /usr/lib/systemd/system/prom-textfile.timer
 sudo rm -f /usr/lib/systemd/system/prom-textfile.service
 sudo systemctl daemon-reload
+```
+
+## Windows
+
+抓取本机 exporter，写入 [windows_exporter](https://github.com/prometheus-community/windows_exporter) 的 textfile 目录。Python 3 需要为所有用户安装，`SYSTEM` 账户才能运行。用管理员身份运行 PowerShell：
+
+```powershell
+New-Item -ItemType Directory -Force "$env:ProgramFiles\prom-textfile", "$env:ProgramData\prom-textfile" | Out-Null
+Invoke-WebRequest 'https://raw.githubusercontent.com/yaule/prom-textfile/main/prom-textfile.py' `
+  -OutFile "$env:ProgramFiles\prom-textfile\prom-textfile.py"
+```
+
+`*.ini` 配置文件放在 `%ProgramData%\prom-textfile`，保存为 UTF-8。
+
+Windows 上的默认值：
+
+| 参数 | 默认值 |
+|---|---|
+| `-c` | `%ProgramData%\prom-textfile` |
+| `-p` | `%ProgramFiles%\windows_exporter\textfile_inputs`（windows_exporter `--collector.textfile.directories` 的默认值） |
+| `-s` | `%ProgramData%\prom-textfile\state` |
+| `-b` | `%ProgramData%\prom-textfile\buffer` |
+
+windows_exporter 需要开启 textfile collector，如 `--collectors.enabled=[defaults],textfile`。
+
+### 安装为计划任务
+
+开机时以 `SYSTEM` 身份用 daemon 模式启动，停止后每分钟重启：
+
+```powershell
+$python = (Get-Command python).Source
+$action = New-ScheduledTaskAction -Execute $python `
+  -Argument "`"$env:ProgramFiles\prom-textfile\prom-textfile.py`" --daemon"
+$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) `
+  -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
+Register-ScheduledTask -TaskName prom-textfile -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup) `
+  -Settings $settings -User SYSTEM -RunLevel Highest
+Start-ScheduledTask -TaskName prom-textfile
+```
+
+### 删除
+
+```powershell
+Stop-ScheduledTask -TaskName prom-textfile
+Unregister-ScheduledTask -TaskName prom-textfile -Confirm:$false
+Remove-Item -Recurse -Force "$env:ProgramFiles\prom-textfile", "$env:ProgramData\prom-textfile"
+```
+
+## macOS launchd
+
+默认值和 Linux 相同。`-p` 设为 node exporter `--collector.textfile.directory` 配置的目录。`/usr/bin/python3` 来自 Xcode Command Line Tools，也可以用 Homebrew 的 `python3`。
+
+### 安装
+
+```sh
+sudo mkdir -p /etc/prom-textfile /usr/local/bin
+sudo curl -L 'https://raw.githubusercontent.com/yaule/prom-textfile/main/prom-textfile.py' -o /usr/local/bin/prom-textfile
+sudo chmod +x /usr/local/bin/prom-textfile
+sudo tee /Library/LaunchDaemons/prom-textfile.plist <<-EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>prom-textfile</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/python3</string>
+    <string>/usr/local/bin/prom-textfile</string>
+    <string>--daemon</string>
+    <string>-p</string>
+    <string>/var/lib/prometheus/node-exporter</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardErrorPath</key><string>/var/log/prom-textfile.log</string>
+</dict>
+</plist>
+EOF
+sudo launchctl bootstrap system /Library/LaunchDaemons/prom-textfile.plist
+```
+
+### 删除
+
+```sh
+sudo launchctl bootout system/prom-textfile
+sudo rm -rf /etc/prom-textfile /usr/local/bin/prom-textfile /Library/LaunchDaemons/prom-textfile.plist
 ```
 
 # 授权协议

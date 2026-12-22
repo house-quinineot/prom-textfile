@@ -17,6 +17,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       versions: ${{ steps.list.outputs.versions }}
+      versions-lines: ${{ steps.list.outputs.versions-lines }}
     steps:
       - uses: actions/checkout@v5
       - id: list
@@ -27,6 +28,12 @@ jobs:
           versions=$(python3 .github/scripts/python_versions.py "$RUNNER_TEMP/versions-manifest.json" 24.04)
           echo "python versions: $versions" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "versions=$versions" >> "$GITHUB_OUTPUT"
+          # setup-python 一次安装多个版本时要每行一个
+          {
+            echo 'versions-lines<<EOF'
+            echo "$versions" | python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)))'
+            echo EOF
+          } >> "$GITHUB_OUTPUT"
 
   python:
     name: python ${{ matrix.python-version }} ${{ matrix.os }}
@@ -36,8 +43,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # setup-python 在 macOS (arm64) / Windows (x64) 上也有这些版本
-        os: [ubuntu-24.04, macos-latest, windows-latest]
+        # macOS 在下面的 python-macos 里跑
+        os: [ubuntu-24.04, windows-latest]
         python-version: ${{ fromJSON(needs.python-versions.outputs.versions) }}
     steps:
       - uses: actions/checkout@v5
@@ -48,6 +55,36 @@ jobs:
         run: python -W error -m py_compile prom-textfile.py tests/test_prom_textfile.py tests/test_remote_write.py tests/test_scrape_auth.py
       - name: Unit tests
         run: python -m unittest discover -s tests -v
+
+  # macOS arm64 runner 经常排不上队，所有 python 版本放在一个 job 里依次跑
+  python-macos:
+    name: python all versions macos-latest
+    needs: python-versions
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ needs.python-versions.outputs.versions-lines }}
+      - name: Syntax check and unit tests on each python version
+        env:
+          VERSIONS: ${{ needs.python-versions.outputs.versions }}
+        run: |
+          failed=""
+          for v in $(echo "$VERSIONS" | python3 -c 'import json,sys; print(" ".join(json.load(sys.stdin)))'); do
+            echo "::group::python $v"
+            "python$v" --version
+            if "python$v" -W error -m py_compile prom-textfile.py tests/test_prom_textfile.py tests/test_remote_write.py tests/test_scrape_auth.py \
+              && "python$v" -m unittest discover -s tests -v; then
+              echo "python $v: ok" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "python $v: FAILED" >> "$GITHUB_STEP_SUMMARY"
+              failed="$failed $v"
+            fi
+            echo "::endgroup::"
+          done
+          [ -z "$failed" ] || { echo "failed on python:$failed"; exit 1; }
 
   distro:
     name: ${{ matrix.image }}
@@ -103,7 +140,7 @@ jobs:
         run: tests/root_scenario.sh
 
   integration-macos:
-    needs: [python]
+    needs: [python-macos]
     runs-on: macos-latest
     timeout-minutes: 10
     steps:
