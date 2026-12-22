@@ -204,14 +204,17 @@ python3 "$ROOT/prom-textfile.py" -c "$WORK/conf" -p "$WORK/textfile" -s "$WORK/s
 DPID=$!
 PIDS+=($DPID)
 set +m
-# https + basic auth（bcrypt）的抓取在 CI 上要几秒，等到所有 job 都写出结果，最多 30 秒
+daemon_check() {
+  check_scrape
+  count=$(grep -E '^prom_textfile_job_count\{[^}]*prom_cronjob_name="node"' "$WORK/scrape.txt" | awk '{print $NF}')
+  [ "$count" -ge 2 ] || fail "daemon job_count=$count, expected >= 2"
+}
+# https + basic auth（bcrypt）的抓取在 CI 上要几秒：等到所有 job 都写出结果且至少跑了两轮，最多 30 秒
 for _ in $(seq 1 30); do
   sleep 1
-  (check_scrape) >/dev/null 2>&1 && break
+  (daemon_check) >/dev/null 2>&1 && break
 done
-check_scrape
-count=$(grep -E '^prom_textfile_job_count\{[^}]*prom_cronjob_name="node"' "$WORK/scrape.txt" | awk '{print $NF}')
-[ "$count" -ge 2 ] || fail "daemon job_count=$count, expected >= 2"
+daemon_check
 kill -INT "$DPID"
 for _ in $(seq 1 50); do
   kill -0 "$DPID" 2>/dev/null || break
