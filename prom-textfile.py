@@ -5,7 +5,7 @@ import argparse
 import asyncio
 import base64
 import configparser
-import fcntl
+import contextlib
 import glob
 import logging
 import re
@@ -18,9 +18,28 @@ import sys
 import datetime
 import os
 
-DEFAULT_BUFFER_PATH = '/var/lib/prom-textfile/buffer'
-# cron 模式的运行计数文件目录，不放 /tmp：固定文件名在 /tmp 下会被其他用户抢先创建或替换成符号链接
-DEFAULT_STATE_PATH = '/var/lib/prom-textfile/state'
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+    import msvcrt
+
+WINDOWS = os.name == 'nt'
+
+if WINDOWS:
+    # 默认的 textfile 目录是 windows_exporter 的 --collector.textfile.directories 默认值
+    _DATA = os.path.join(os.environ.get('ProgramData', r'C:\ProgramData'), 'prom-textfile')
+    DEFAULT_CONFIG_PATH = _DATA
+    DEFAULT_TEXTFILE_PATH = os.path.join(os.environ.get('ProgramFiles', r'C:\Program Files'),
+                                         'windows_exporter', 'textfile_inputs')
+    DEFAULT_BUFFER_PATH = os.path.join(_DATA, 'buffer')
+    DEFAULT_STATE_PATH = os.path.join(_DATA, 'state')
+else:
+    DEFAULT_CONFIG_PATH = '/etc/prom-textfile'
+    DEFAULT_TEXTFILE_PATH = '/var/lib/prometheus/node-exporter'
+    DEFAULT_BUFFER_PATH = '/var/lib/prom-textfile/buffer'
+    # cron 模式的运行计数文件目录，不放 /tmp：固定文件名在 /tmp 下会被其他用户抢先创建或替换成符号链接
+    DEFAULT_STATE_PATH = '/var/lib/prom-textfile/state'
 # 每个 job 的缓存上限，超出后删除最旧的数据
 BUFFER_MAX_AGE = 24 * 3600 * 1000  # ms
 BUFFER_MAX_SIZE = 500 * 1024 * 1024  # bytes
@@ -54,6 +73,8 @@ class ColorFormatter(logging.Formatter):
     reset = "\x1b[0m"
 
     format = "%(asctime)s - %(name)s - %(levelname)s - %(message)s (%(filename)s:%(lineno)d)"
+    # 下面的 format() 方法会覆盖类属性 format，留一份给不带颜色的输出用
+    plain = format
 
     FORMATS = {
         logging.DEBUG: grey + format + reset,
@@ -108,7 +129,7 @@ class config():
         # [DEFAULT] 当普通 section 读再自己合并：[DEFAULT] 不是 job，labels 按名字合并而不是整个覆盖
         # 关闭 interpolation，label 值或 url 里的 % 不会报错
         config = configparser.ConfigParser(default_section='prom-textfile:no-default', interpolation=None)
-        config.read(file)
+        config.read(file, encoding='utf-8')
         defaults = dict(config['DEFAULT']) if config.has_section('DEFAULT') else {}
         for k in config.sections():
             if k == 'DEFAULT':
@@ -132,7 +153,7 @@ def read_secret(config, key):
     path = config.get(key + '_file')
     if not path:
         return ''
-    with open(path) as f:
+    with open(path, encoding='utf-8') as f:
         return f.read().rstrip('\r\n')
 
 
@@ -234,9 +255,46 @@ def write_file_atomic(file_path, lines):
     写临时文件再 rename，避免 node exporter 读到写了一半的 .prom
     '''
     tmp_path = file_path + '.tmp'
-    with open(tmp_path, 'w') as f:
+    # 固定 utf-8 和 \n：windows 默认编码不是 utf-8，换行是 \r\n
+    with open(tmp_path, 'w', encoding='utf-8', newline='\n') as f:
         f.writelines(lines)
-    os.replace(tmp_path, file_path)
+    # windows 上 exporter 正在读目标文件时 rename 会失败，稍后重试
+    for retry in range(20):
+        try:
+            os.replace(tmp_path, file_path)
+            return
+        except PermissionError:
+            if not WINDOWS or retry == 19:
+                raise
+            time.sleep(0.05)
+
+
+@contextlib.contextmanager
+def try_lock(path):
+    '''
+    非阻塞地对 path 加排他锁，yield 是否拿到锁；退出时释放
+    '''
+    with open(path, 'w') as f:
+        try:
+            if fcntl:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            else:
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        except BlockingIOError:
+            yield False
+            return
+        except PermissionError:
+            # msvcrt：已被锁住时是 EACCES
+            if fcntl:
+                raise
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            if not fcntl:
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 def escape_label_value(value):
@@ -425,10 +483,8 @@ class remote_write():
           其他错误/网络不可用  : 保留文件，停止本轮，下个周期重试
         '''
         os.makedirs(self.rejected_dir, exist_ok=True)
-        with open(os.path.join(self.buffer_dir, '.lock'), 'w') as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
+        with try_lock(os.path.join(self.buffer_dir, '.lock')) as locked:
+            if not locked:
                 logging.info('{} : another process is uploading, skip'.format(self.name))
                 return None
 
@@ -439,7 +495,7 @@ class remote_write():
             up = 1
             sent = 0
             for ts, f, _ in self.__files(self.buffer_dir):
-                with open(f) as rf:
+                with open(f, encoding='utf-8') as rf:
                     samples = parse_samples(rf.read())
                 code = self.__send(snappy_compress(encode_write_request(samples, ts)))
                 if code is not None and 200 <= code < 300:
@@ -471,7 +527,7 @@ class monitoring():
         '''
         counter = 0
         try:
-            with open(file_path,'r') as rf:
+            with open(file_path, 'r', encoding='utf-8') as rf:
                 count = rf.readlines()
             counter = int(count[-1])
         except FileNotFoundError:
@@ -782,10 +838,10 @@ async def main(config_path, prom_path,daemon, buffer_path=DEFAULT_BUFFER_PATH, s
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--config_path', '-c', default='/etc/prom-textfile',
-                        help='config file, or directory of *.ini files: default: /etc/prom-textfile')
-    parser.add_argument('--prometheus_node_exporter_textfile_path', '-p', default='/var/lib/prometheus/node-exporter',
-                        help='prometheus node exporter textfile path: default: /var/lib/prometheus/node-exporter')
+    parser.add_argument('--config_path', '-c', default=DEFAULT_CONFIG_PATH,
+                        help='config file, or directory of *.ini files: default: ' + DEFAULT_CONFIG_PATH)
+    parser.add_argument('--prometheus_node_exporter_textfile_path', '-p', default=DEFAULT_TEXTFILE_PATH,
+                        help='node exporter / windows_exporter textfile path: default: ' + DEFAULT_TEXTFILE_PATH)
     parser.add_argument('--state_path', '-s', default=DEFAULT_STATE_PATH,
                         help='cron mode run counter path: default: ' + DEFAULT_STATE_PATH)
     parser.add_argument('--buffer_path', '-b', default=DEFAULT_BUFFER_PATH,
@@ -800,7 +856,8 @@ if __name__ == '__main__':
     logger = logging.getLogger()
     ch = logging.StreamHandler()
 
-    ch.setFormatter(ColorFormatter())
+    # windows 控制台默认不解析 ANSI 颜色
+    ch.setFormatter(logging.Formatter(ColorFormatter.plain) if WINDOWS else ColorFormatter())
     logger.addHandler(ch)
 
     if args.debug:

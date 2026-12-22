@@ -1,0 +1,4 @@
+# Windows 上 checkout 也保持 LF，bash 脚本和测试数据才能用
+*.sh text eol=lf
+*.py text eol=lf
+*.pem text eol=lf

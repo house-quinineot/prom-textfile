@@ -15,7 +15,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d)"
 PIDS=()
 cleanup() {
-  for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done
+  # macOS 自带 bash 3.2：set -u 时空数组 "${PIDS[@]}" 会报 unbound variable
+  for p in ${PIDS[@]+"${PIDS[@]}"}; do kill "$p" 2>/dev/null || true; done
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -44,11 +45,20 @@ query_at() {
 query() { query_at 19090 "$1"; }
 
 # 下载并校验 prometheus
-TAR="prometheus-${VER}.linux-amd64.tar.gz"
+# linux / macOS，amd64 / arm64
+OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
+case "$(uname -m)" in
+  x86_64) ARCH=amd64 ;;
+  aarch64 | arm64) ARCH=arm64 ;;
+  *) ARCH="$(uname -m)" ;;
+esac
+TAR="prometheus-${VER}.${OS}-${ARCH}.tar.gz"
 BASE="https://github.com/prometheus/prometheus/releases/download/v${VER}"
 curl -sSfL -o "$WORK/$TAR" "$BASE/$TAR"
 curl -sSfL -o "$WORK/sha256sums.txt" "$BASE/sha256sums.txt"
-(cd "$WORK" && grep " $TAR\$" sha256sums.txt | sha256sum -c -)
+# macOS 没有 sha256sum
+if command -v sha256sum >/dev/null; then SHA256="sha256sum"; else SHA256="shasum -a 256"; fi
+(cd "$WORK" && grep " $TAR\$" sha256sums.txt | $SHA256 -c -)
 mkdir "$WORK/bin" "$WORK/src" "$WORK/textfile" "$WORK/buffer" "$WORK/conf" "$WORK/data"
 tar xzf "$WORK/$TAR" -C "$WORK/bin" --strip-components=1
 

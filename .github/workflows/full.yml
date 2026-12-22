@@ -29,13 +29,15 @@ jobs:
           echo "versions=$versions" >> "$GITHUB_OUTPUT"
 
   python:
-    name: python ${{ matrix.python-version }}
+    name: python ${{ matrix.python-version }} ${{ matrix.os }}
     needs: python-versions
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
+        # setup-python 在 macOS (arm64) / Windows (x64) 上也有这些版本
+        os: [ubuntu-24.04, macos-latest, windows-latest]
         python-version: ${{ fromJSON(needs.python-versions.outputs.versions) }}
     steps:
       - uses: actions/checkout@v5
@@ -99,3 +101,31 @@ jobs:
         run: tests/integration_remote_write.sh
       - name: Root scenario (sudo, -c file, stale /tmp counter)
         run: tests/root_scenario.sh
+
+  integration-macos:
+    needs: [python]
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.x'
+      # macOS 自带 htpasswd
+      - name: Integration test with node_exporter
+        run: tests/integration.sh
+      - name: Integration test with prometheus remote write
+        run: tests/integration_remote_write.sh
+
+  integration-windows:
+    needs: [python]
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.x'
+      - name: Integration test with windows_exporter
+        shell: pwsh
+        run: tests/integration_windows.ps1

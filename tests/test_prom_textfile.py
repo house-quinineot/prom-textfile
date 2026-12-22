@@ -481,6 +481,50 @@ class TestCustomLabelsEndToEnd(ServerMixin, unittest.TestCase):
             self.assertNotIn('env', labels)
 
 
+class TestPortable(ServerMixin, unittest.TestCase):
+    """windows / macOS：配置和输出固定 utf-8、输出换行固定 \\n，与系统默认编码无关"""
+
+    def setUp(self):
+        logging.disable(logging.CRITICAL)
+        self.tmp = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+        logging.disable(logging.NOTSET)
+
+    def test_utf8_config_and_lf_output(self):
+        conf = os.path.join(self.tmp.name, 'a.ini')
+        out = os.path.join(self.tmp.name, 'out')
+        os.mkdir(out)
+        with open(conf, 'wb') as f:
+            f.write('[ok]\r\nname : ok\r\nurl : {}/ok\r\ninterval : 30\r\nlabels : host=主机\r\n'
+                    .format(self.base_url).encode('utf-8'))
+        asyncio.run(pt.main(conf, out, False, os.path.join(self.tmp.name, 'buffer'),
+                            os.path.join(self.tmp.name, 'state')))
+        with open(os.path.join(out, 'a_ok.prom'), 'rb') as f:
+            data = f.read()
+        self.assertNotIn(b'\r', data)
+        self.assertIn('host="主机"'.encode('utf-8'), data)
+        self.assertRegex(data.decode('utf-8'), r'\nprom_textfile_job_up\{[^}]*\} 1\n')
+
+    def test_try_lock(self):
+        path = os.path.join(self.tmp.name, '.lock')
+        with pt.try_lock(path) as first:
+            self.assertTrue(first)
+            with pt.try_lock(path) as second:
+                self.assertFalse(second)
+        with pt.try_lock(path) as again:
+            self.assertTrue(again)
+
+    def test_default_paths(self):
+        if os.name == 'nt':
+            self.assertTrue(pt.DEFAULT_TEXTFILE_PATH.endswith(os.path.join('windows_exporter', 'textfile_inputs')))
+            self.assertTrue(pt.DEFAULT_STATE_PATH.startswith(pt.DEFAULT_CONFIG_PATH))
+        else:
+            self.assertEqual(pt.DEFAULT_CONFIG_PATH, '/etc/prom-textfile')
+            self.assertEqual(pt.DEFAULT_TEXTFILE_PATH, '/var/lib/prometheus/node-exporter')
+
+
 class TestCounter(unittest.TestCase):
 
     def setUp(self):

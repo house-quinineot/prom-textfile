@@ -7,7 +7,6 @@ remote write 测试，只用标准库。测试侧自带 snappy / protobuf 解码
 
 import asyncio
 import base64
-import fcntl
 import http.server
 import importlib.util
 import logging
@@ -320,8 +319,8 @@ class TestFlush(RemoteWriteServerMixin, unittest.TestCase):
     def test_locked_by_other_process(self):
         rw = self.make()
         self.save(rw, [1])
-        with open(os.path.join(rw.buffer_dir, '.lock'), 'w') as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with pt.try_lock(os.path.join(rw.buffer_dir, '.lock')) as locked:
+            self.assertTrue(locked)
             self.assertIsNone(rw.flush())
         self.assertEqual(_RemoteWriteHandler.requests, [])
         self.assertEqual(len(self.buffered(rw)), 1)
