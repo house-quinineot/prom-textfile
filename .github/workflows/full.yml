@@ -56,12 +56,12 @@ jobs:
       - name: Unit tests
         run: python -m unittest discover -s tests -v
 
-  # macOS arm64 runner 经常排不上队，所有 python 版本放在一个 job 里依次跑
-  python-macos:
-    name: python all versions macos-latest
+  # macOS arm64 runner 经常排不上队：所有 python 版本的单元测试和集成测试放在一个 job 里依次跑
+  macos:
+    name: macos-latest all python versions + integration
     needs: python-versions
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -85,6 +85,11 @@ jobs:
             echo "::endgroup::"
           done
           [ -z "$failed" ] || { echo "failed on python:$failed"; exit 1; }
+      # 集成测试用最后安装的版本（最新正式版）；macOS 自带 htpasswd
+      - name: Integration test with node_exporter
+        run: tests/integration.sh
+      - name: Integration test with prometheus remote write
+        run: tests/integration_remote_write.sh
 
   distro:
     name: ${{ matrix.image }}
@@ -138,21 +143,6 @@ jobs:
         run: tests/integration_remote_write.sh
       - name: Root scenario (sudo, -c file, stale /tmp counter)
         run: tests/root_scenario.sh
-
-  integration-macos:
-    needs: [python-macos]
-    runs-on: macos-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.x'
-      # macOS 自带 htpasswd
-      - name: Integration test with node_exporter
-        run: tests/integration.sh
-      - name: Integration test with prometheus remote write
-        run: tests/integration_remote_write.sh
 
   integration-windows:
     needs: [python]

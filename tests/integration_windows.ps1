@@ -53,7 +53,7 @@ try {
     Invoke-WebRequest -UseBasicParsing "$Base/sha256sums.txt" -OutFile "$Work\sha256sums.txt"
     $want = ((Get-Content "$Work\sha256sums.txt" | Where-Object { $_ -match " \*?$([regex]::Escape($Exe))$" }) -split '\s+')[0]
     $got = (Get-FileHash -Algorithm SHA256 "$Work\$Exe").Hash
-    if (-not $want -or $want -ne $got.ToLower()) { Fail "sha256 mismatch for $Exe: want $want got $got" }
+    if (-not $want -or $want -ne $got.ToLower()) { Fail "sha256 mismatch for ${Exe}: want $want got $got" }
     Write-Output "${Exe}: OK"
 
     $Procs += Start-Process -PassThru -WindowStyle Hidden "$Work\$Exe" -ArgumentList `
