@@ -100,6 +100,30 @@ url_key_file : $CERTS/client-key.pem
 url_username : $NE_USER
 url_password : $NE_PASS
 
+# 分别限定 TLS 1.2 和 TLS 1.3
+[secure_tls12]
+name : secure_tls12
+url : https://127.0.0.1:19102/metrics
+interval : 1
+url_ca_file : $CERTS/ca.pem
+url_cert_file : $CERTS/client.pem
+url_key_file : $CERTS/client-key.pem
+url_username : $NE_USER
+url_password : $NE_PASS
+url_tls_min_version : TLS12
+url_tls_max_version : TLS12
+
+[secure_tls13]
+name : secure_tls13
+url : https://127.0.0.1:19102/metrics
+interval : 1
+url_ca_file : $CERTS/ca.pem
+url_cert_file : $CERTS/client.pem
+url_key_file : $CERTS/client-key.pem
+url_username : $NE_USER
+url_password : $NE_PASS
+url_tls_min_version : TLS13
+
 # 以下应失败：密码错误、没有客户端证书、不信任服务端证书
 [secure_bad_password]
 name : secure_bad_password
@@ -138,7 +162,7 @@ check_scrape() {
     || fail "job_up for node != 1"
   grep -Eq '^prom_textfile_job_up\{[^}]*prom_cronjob_name="down"[^}]*\} 0$' "$WORK/scrape.txt" \
     || fail "job_up for down != 0"
-  for job in secure secure_skip_verify; do
+  for job in secure secure_skip_verify secure_tls12 secure_tls13; do
     grep -Eq '^prom_textfile_job_up\{[^}]*prom_cronjob_name="'$job'"[^}]*\} 1$' "$WORK/scrape.txt" \
       || fail "job_up for $job != 1"
     grep -Eq '^node_cpu_seconds_total\{[^}]*prom_cronjob_name="'$job'"' "$WORK/scrape.txt" \

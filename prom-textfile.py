@@ -35,6 +35,13 @@ CUSTOM_LABEL_RE = re.compile(r'\s*([^=,\s]+)\s*=\s*("(?:[^"\\]|\\.)*"|[^,"]*?)\s
 CUSTOM_LABEL_KEYS = (('labels', 'exported'), ('labels_overwrite', 'overwrite'))
 # 日志里不打印这些配置的值
 SECRET_KEYS = ('password', 'bearer_token')
+# url_tls_min_version / url_tls_max_version 的取值，和 prometheus tls_config 的 min_version 相同
+TLS_VERSIONS = {
+    'TLS10': ssl.TLSVersion.TLSv1,
+    'TLS11': ssl.TLSVersion.TLSv1_1,
+    'TLS12': ssl.TLSVersion.TLSv1_2,
+    'TLS13': ssl.TLSVersion.TLSv1_3,
+}
 
 
 class ColorFormatter(logging.Formatter):
@@ -146,8 +153,18 @@ def auth_header(config, prefix):
 
 def ssl_context(config, prefix):
     '''
-    按 <prefix>ca_file / cert_file / key_file / insecure_skip_verify 生成 SSLContext；都没配置返回 None（用系统默认）
+    按 <prefix>ca_file / cert_file / key_file / insecure_skip_verify / tls_min_version / tls_max_version
+    生成 SSLContext；都没配置返回 None（用 python 和系统 openssl 的默认值）
     '''
+    versions = {}
+    for key in ('tls_min_version', 'tls_max_version'):
+        value = config.get(prefix + key, '').strip().upper()
+        if value and value not in TLS_VERSIONS:
+            raise ValueError('invalid {}{} "{}", use one of {}'.format(prefix, key, value, ', '.join(TLS_VERSIONS)))
+        if value:
+            versions[key] = TLS_VERSIONS[value]
+    if versions.get('tls_min_version', 0) > versions.get('tls_max_version', ssl.TLSVersion.TLSv1_3):
+        raise ValueError('{}tls_min_version is greater than {}tls_max_version'.format(prefix, prefix))
     ca_file = config.get(prefix + 'ca_file')
     cert_file = config.get(prefix + 'cert_file')
     key_file = config.get(prefix + 'key_file')
@@ -155,7 +172,7 @@ def ssl_context(config, prefix):
     if skip not in ('', 'true', 'false', 'yes', 'no', 'on', 'off', '1', '0'):
         raise ValueError('invalid {}insecure_skip_verify "{}"'.format(prefix, skip))
     skip = skip in ('true', 'yes', 'on', '1')
-    if not (ca_file or cert_file or key_file or skip):
+    if not (ca_file or cert_file or key_file or skip or versions):
         return None
     if key_file and not cert_file:
         raise ValueError('{}key_file needs {}cert_file'.format(prefix, prefix))
@@ -165,6 +182,11 @@ def ssl_context(config, prefix):
     if skip:
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE
+    # 先设上限再设下限：默认下限可能高于新的上限
+    if 'tls_max_version' in versions:
+        context.maximum_version = versions['tls_max_version']
+    if 'tls_min_version' in versions:
+        context.minimum_version = versions['tls_min_version']
     return context
 
 

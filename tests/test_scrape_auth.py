@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 抓取本机 exporter 的认证和 TLS：basic auth、bearer token、从文件读密码/token、
-https 的 CA、mTLS 客户端证书、跳过证书校验。证书在 tests/certs，由 gen.sh 生成。
+https 的 CA、mTLS 客户端证书、跳过证书校验、TLS 版本。证书在 tests/certs，由 gen.sh 生成。
 """
 
 import asyncio
@@ -32,9 +32,12 @@ class _AuthHandler(http.server.BaseHTTPRequestHandler):
     """auth 不为 None 时要求 Authorization 头等于 auth，否则 401；/redirect 重定向到 /metrics"""
     auth = None
     seen = []
+    tls_versions = []
 
     def do_GET(self):
         _AuthHandler.seen.append((self.path, self.headers.get('Authorization')))
+        if hasattr(self.connection, 'version'):
+            _AuthHandler.tls_versions.append(self.connection.version())
         if self.path == '/redirect':
             self.send_response(302)
             self.send_header('Location', '/metrics')
@@ -53,12 +56,16 @@ class _AuthHandler(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def start_server(tls=False, client_cert=False):
+def start_server(tls=False, client_cert=False, min_version=None, max_version=None):
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), _AuthHandler)
     scheme = 'http'
     if tls:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(os.path.join(CERTS, 'server.pem'), os.path.join(CERTS, 'server-key.pem'))
+        if max_version:
+            context.maximum_version = max_version
+        if min_version:
+            context.minimum_version = min_version
         if client_cert:
             context.verify_mode = ssl.CERT_REQUIRED
             context.load_verify_locations(CA)
@@ -86,6 +93,7 @@ class ServersMixin:
         logging.disable(logging.CRITICAL)
         _AuthHandler.auth = None
         _AuthHandler.seen = []
+        _AuthHandler.tls_versions = []
         self.tmp = tempfile.TemporaryDirectory()
 
     def tearDown(self):
@@ -188,6 +196,56 @@ class TestScrapeTls(ServersMixin, unittest.TestCase):
         conf = dict(url_ca_file=CA, url_cert_file=CLIENT, url_key_file=CLIENT_KEY, url_username='u')
         self.assertEqual(self.fetch(self.mtls_url, url_password='p', **conf), 200)
         self.assertEqual(self.fetch(self.mtls_url, url_password='wrong', **conf), 401)
+
+
+@unittest.skipUnless(ssl.HAS_TLSv1_2 and ssl.HAS_TLSv1_3, 'openssl without TLS 1.2 / 1.3')
+class TestTlsVersions(ServersMixin, unittest.TestCase):
+    """服务端只开 TLS 1.2 或只开 TLS 1.3，客户端按 url_tls_min_version / url_tls_max_version 连接"""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.tls12, cls.tls12_url = start_server(tls=True, min_version=ssl.TLSVersion.TLSv1_2,
+                                                max_version=ssl.TLSVersion.TLSv1_2)
+        cls.tls13, cls.tls13_url = start_server(tls=True, min_version=ssl.TLSVersion.TLSv1_3)
+
+    @classmethod
+    def tearDownClass(cls):
+        for s in (cls.tls12, cls.tls13):
+            s.shutdown()
+            s.server_close()
+        super().tearDownClass()
+
+    def test_default_connects_to_tls12_and_tls13(self):
+        self.assertEqual(self.fetch(self.tls12_url, url_ca_file=CA), 200)
+        self.assertEqual(self.fetch(self.tls13_url, url_ca_file=CA), 200)
+        self.assertEqual(_AuthHandler.tls_versions, ['TLSv1.2', 'TLSv1.3'])
+
+    def test_each_version(self):
+        for version, url, name in (('TLS12', self.tls12_url, 'TLSv1.2'), ('TLS13', self.tls13_url, 'TLSv1.3')):
+            with self.subTest(version=version):
+                _AuthHandler.tls_versions = []
+                self.assertEqual(self.fetch(url, url_ca_file=CA, url_tls_min_version=version,
+                                            url_tls_max_version=version), 200)
+                self.assertEqual(_AuthHandler.tls_versions, [name])
+
+    def test_min_version_refuses_older_server(self):
+        self.assertEqual(self.fetch(self.tls12_url, url_ca_file=CA, url_tls_min_version='TLS13'), 500)
+        self.assertEqual(_AuthHandler.tls_versions, [])
+
+    def test_max_version_refuses_newer_server(self):
+        self.assertEqual(self.fetch(self.tls13_url, url_ca_file=CA, url_tls_max_version='tls12'), 500)
+
+    def test_min_version_alone_creates_context(self):
+        context = pt.ssl_context({'url_tls_min_version': 'TLS13'}, 'url_')
+        self.assertEqual(context.minimum_version, ssl.TLSVersion.TLSv1_3)
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+
+    def test_invalid_versions(self):
+        for conf in ({'url_tls_min_version': 'SSL3'}, {'url_tls_max_version': '1.2'},
+                     {'url_tls_min_version': 'TLS13', 'url_tls_max_version': 'TLS12'}):
+            with self.subTest(conf=conf), self.assertRaises(ValueError):
+                pt.ssl_context(conf, 'url_')
 
 
 class TestScrapeAuthEndToEnd(ServersMixin, unittest.TestCase):

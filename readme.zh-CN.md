@@ -82,10 +82,12 @@ url_key_file : /etc/prom-textfile/client-key.pem
 | `url_ca_file` | 校验 exporter 证书用的 CA 文件（PEM） |
 | `url_cert_file`、`url_key_file` | mTLS 客户端证书和私钥（PEM）；私钥在 `url_cert_file` 里时可以不配 `url_key_file` |
 | `url_insecure_skip_verify` | `true` 时不校验 exporter 的证书和主机名，只用于测试 |
+| `url_tls_min_version`、`url_tls_max_version` | `TLS10`、`TLS11`、`TLS12` 或 `TLS13`，与 prometheus 的 `min_version` 取值相同。默认用 python 和系统 openssl 的默认值，python 3.10 起为 TLS 1.2 和 1.3 |
 
 - `*_file` 每次抓取都重新读取，更换密码或 token 后不用重启。同时配置了值和 `*_file` 时用值。
 - 用 `*_file` 并设权限 `0600`，密码不写在 ini 里。日志中密码和 token 显示为 `<secret>`。
 - 重定向后不再发送 `Authorization` 头。
+- CI 在每个 python 版本和 Linux 发行版上测试 TLS 1.2 和 1.3。`TLS10` / `TLS11` 只有系统 openssl 仍允许时才能用，目前多数发行版已禁用。python 3.10 起只配 `url_tls_max_version : TLS11` 不够，还要配 `url_tls_min_version`。
 - 共用的配置放 `[DEFAULT]`，对文件里所有 job 生效。
 - 文件读不到或配置不合法时记录错误，该 job 的 `prom_textfile_job_up` 为 `0`，其他 job 照常运行。
 
@@ -195,7 +197,7 @@ remote write 状态写到本地 textfile `<prom_file_name>_remote_write.prom`，
 python3 -m unittest discover -s tests -v
 ```
 
-集成测试，会下载 node_exporter（校验 sha256）并启动三个实例，验证 cron/daemon 两种模式的输出能被 textfile collector 正常读取（`node_textfile_scrape_error 0`）。第三个实例要求 https、客户端证书和 Basic auth：配置正确时能抓到，密码错误、没有客户端证书、CA 不匹配时失败。测试证书在 `tests/certs`（用 `tests/certs/gen.sh` 重新生成；私钥是公开的，只用于测试）。需要 linux amd64、bash、curl、htpasswd（apache2-utils / httpd-tools），占用端口 19100/19101/19102：
+集成测试，会下载 node_exporter（校验 sha256）并启动三个实例，验证 cron/daemon 两种模式的输出能被 textfile collector 正常读取（`node_textfile_scrape_error 0`）。第三个实例要求 https、客户端证书和 Basic auth：配置正确时能抓到（包括只用 TLS 1.2、只用 TLS 1.3），密码错误、没有客户端证书、CA 不匹配时失败。测试证书在 `tests/certs`（用 `tests/certs/gen.sh` 重新生成；私钥是公开的，只用于测试）。需要 linux amd64、bash、curl、htpasswd（apache2-utils / httpd-tools），占用端口 19100/19101/19102：
 
 ```sh
 tests/integration.sh

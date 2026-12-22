@@ -82,10 +82,12 @@ url_key_file : /etc/prom-textfile/client-key.pem
 | `url_ca_file` | CA file (PEM) to verify the exporter's certificate |
 | `url_cert_file`, `url_key_file` | Client certificate and key (PEM) for mTLS; `url_key_file` can be left out if the key is in `url_cert_file` |
 | `url_insecure_skip_verify` | `true` skips verifying the exporter's certificate and host name. Only for testing |
+| `url_tls_min_version`, `url_tls_max_version` | `TLS10`, `TLS11`, `TLS12` or `TLS13`, same values as Prometheus's `min_version`. Default: the Python and system OpenSSL defaults, TLS 1.2 and 1.3 on Python 3.10+ |
 
 - `*_file` keys are read again on every scrape, so a rotated password or token takes effect without a restart. A value set directly wins over its `*_file`.
 - Keep secrets out of the ini by using `*_file` with mode `0600`. Passwords and tokens are shown as `<secret>` in logs.
 - The `Authorization` header is not sent again after a redirect.
+- TLS 1.2 and 1.3 are tested on every Python version and Linux distribution in CI. `TLS10` / `TLS11` only work if the system OpenSSL still allows them; most current distributions disable them. Setting only `url_tls_max_version : TLS11` is not enough on Python 3.10+, also set `url_tls_min_version`.
 - Put shared keys in `[DEFAULT]` to use them for every job in the file.
 - If a file cannot be read or a key is invalid, the error is logged and that job's `prom_textfile_job_up` is `0`; other jobs keep running.
 
@@ -195,7 +197,7 @@ Unit tests, Python 3 standard library only:
 python3 -m unittest discover -s tests -v
 ```
 
-Integration test: downloads node_exporter (sha256 verified), starts three instances, and checks that the output of both cron and daemon mode is read by the textfile collector without errors (`node_textfile_scrape_error 0`). The third instance requires https, a client certificate and Basic auth; scraping it with the right settings must work and with a wrong password, no client certificate or an untrusted CA must fail. The test certificates are in `tests/certs` (regenerate with `tests/certs/gen.sh`; their keys are public, use them only for tests). Requires linux amd64, bash, curl and htpasswd (apache2-utils / httpd-tools), and uses ports 19100/19101/19102:
+Integration test: downloads node_exporter (sha256 verified), starts three instances, and checks that the output of both cron and daemon mode is read by the textfile collector without errors (`node_textfile_scrape_error 0`). The third instance requires https, a client certificate and Basic auth; scraping it with the right settings, including TLS 1.2 only and TLS 1.3 only, must work, and with a wrong password, no client certificate or an untrusted CA must fail. The test certificates are in `tests/certs` (regenerate with `tests/certs/gen.sh`; their keys are public, use them only for tests). Requires linux amd64, bash, curl and htpasswd (apache2-utils / httpd-tools), and uses ports 19100/19101/19102:
 
 ```sh
 tests/integration.sh
