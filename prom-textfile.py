@@ -9,6 +9,7 @@ import fcntl
 import glob
 import logging
 import re
+import ssl
 import struct
 import time
 import urllib.error
@@ -32,6 +33,8 @@ LABEL_NAME_RE = re.compile(r'^[a-zA-Z_][a-zA-Z0-9_]*$')
 CUSTOM_LABEL_RE = re.compile(r'\s*([^=,\s]+)\s*=\s*("(?:[^"\\]|\\.)*"|[^,"]*?)\s*(?:,|$)')
 # labels：与抓到的同名 label 冲突时原值改名为 exported_<name>；labels_overwrite：直接覆盖
 CUSTOM_LABEL_KEYS = (('labels', 'exported'), ('labels_overwrite', 'overwrite'))
+# 日志里不打印这些配置的值
+SECRET_KEYS = ('password', 'bearer_token')
 
 
 class ColorFormatter(logging.Formatter):
@@ -59,6 +62,13 @@ class ColorFormatter(logging.Formatter):
         log_fmt = self.FORMATS.get(record.levelno)
         formatter = logging.Formatter(log_fmt)
         return formatter.format(record)
+
+
+def redact(config):
+    '''
+    打印日志用：密码、token 的值换成 <secret>
+    '''
+    return {k: '<secret>' if k.endswith(SECRET_KEYS) and v else v for k, v in config.items()}
 
 
 class config():
@@ -102,19 +112,75 @@ class config():
                 d['custom_labels'] = self.merge_custom_labels(file, defaults, dict(config[k]), k)
                 s = os.path.splitext(os.path.basename(file))[0]
                 d['prom_file_name'] = s + '_' + k
-                logging.debug(
-                    'file: {} ,config name: {} ,config : {}'.format(file, k, d))
+                logging.debug('file: {} ,config name: {} ,config : {}'.format(file, k, redact(d)))
                 self.config_data.append(d)
 
 
-def fetch_url(url):
+def read_secret(config, key):
+    '''
+    返回 <key> 的值；没有时读 <key>_file 指向的文件，去掉末尾换行。每次请求都重新读，文件更新后不用重启
+    '''
+    if config.get(key):
+        return config[key]
+    path = config.get(key + '_file')
+    if not path:
+        return ''
+    with open(path) as f:
+        return f.read().rstrip('\r\n')
+
+
+def auth_header(config, prefix):
+    '''
+    <prefix>bearer_token(_file) 优先，其次 <prefix>username + <prefix>password(_file)；都没有返回 None
+    读不到文件时抛出 OSError
+    '''
+    token = read_secret(config, prefix + 'bearer_token')
+    if token:
+        return 'Bearer ' + token
+    username = config.get(prefix + 'username')
+    if username:
+        auth = '{}:{}'.format(username, read_secret(config, prefix + 'password'))
+        return 'Basic ' + base64.b64encode(auth.encode()).decode()
+    return None
+
+
+def ssl_context(config, prefix):
+    '''
+    按 <prefix>ca_file / cert_file / key_file / insecure_skip_verify 生成 SSLContext；都没配置返回 None（用系统默认）
+    '''
+    ca_file = config.get(prefix + 'ca_file')
+    cert_file = config.get(prefix + 'cert_file')
+    key_file = config.get(prefix + 'key_file')
+    skip = config.get(prefix + 'insecure_skip_verify', '').strip().lower()
+    if skip not in ('', 'true', 'false', 'yes', 'no', 'on', 'off', '1', '0'):
+        raise ValueError('invalid {}insecure_skip_verify "{}"'.format(prefix, skip))
+    skip = skip in ('true', 'yes', 'on', '1')
+    if not (ca_file or cert_file or key_file or skip):
+        return None
+    if key_file and not cert_file:
+        raise ValueError('{}key_file needs {}cert_file'.format(prefix, prefix))
+    context = ssl.create_default_context(cafile=ca_file or None)
+    if cert_file:
+        context.load_cert_chain(cert_file, key_file or None)
+    if skip:
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+    return context
+
+
+def fetch_url(url, auth=None, context=None):
     """
     Blocking download of the specified url, run in a worker thread by get_url
+    auth: Authorization 头；context: https 用的 SSLContext
     """
+    request = urllib.request.Request(url)
+    if auth:
+        # 不随重定向发给别的地址
+        request.add_unredirected_header('Authorization', auth)
     try:
-        with urllib.request.urlopen(url, timeout=5.0) as request:
-            msg = request.read()
-            code = request.code
+        with urllib.request.urlopen(request, timeout=5.0, context=context) as response:
+            msg = response.read()
+            code = response.code
     except TimeoutError:
         logging.warning('get {}  ,time out!!!!!'.format(url))
         return '', 500
@@ -133,12 +199,12 @@ def fetch_url(url):
     return msg.decode(), code
 
 
-async def get_url(url):
+async def get_url(url, auth=None, context=None):
     """
     A coroutine to download the specified url without blocking the event loop
     """
     loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(None, fetch_url, url)
+    return await loop.run_in_executor(None, fetch_url, url, auth, context)
 
 
 def write_file_atomic(file_path, lines):
@@ -281,13 +347,7 @@ class remote_write():
             'User-Agent': 'prom-textfile',
             'X-Prometheus-Remote-Write-Version': '0.1.0',
         }
-        token = config.get('prometheus_bearer_token')
-        username = config.get('prometheus_username')
-        if token:
-            self.headers['Authorization'] = 'Bearer ' + token
-        elif username:
-            auth = '{}:{}'.format(username, config.get('prometheus_password', ''))
-            self.headers['Authorization'] = 'Basic ' + base64.b64encode(auth.encode()).decode()
+        self.config = config
 
     def save(self, lines, timestamp_ms):
         os.makedirs(self.rejected_dir, exist_ok=True)
@@ -322,6 +382,9 @@ class remote_write():
     def __send(self, body):
         request = urllib.request.Request(self.url, data=body, headers=self.headers, method='POST')
         try:
+            auth = auth_header(self.config, 'prometheus_')
+            if auth:
+                request.add_unredirected_header('Authorization', auth)
             with urllib.request.urlopen(request, timeout=10.0) as r:
                 return r.code
         except urllib.error.HTTPError as e:
@@ -501,7 +564,14 @@ class prom_metrics():
         # # 需要处理超时/报错
         self.fetch_timestamp_ms = int(time.time() * 1000)
         self.get_timestamp = str(self.fetch_timestamp_ms // 1000)
-        res, code = await get_url(self.config.get('url'))
+        try:
+            auth = auth_header(self.config, 'url_')
+            context = ssl_context(self.config, 'url_')
+        except (OSError, ValueError, ssl.SSLError) as e:
+            logging.error('{} : {}'.format(self.config.get('prom_file_name'), e))
+            res, code = '', 500
+        else:
+            res, code = await get_url(self.config.get('url'), auth, context)
         if code == 200:
             return res + '''
 # HELP prom_textfile_job_up job counter
@@ -610,7 +680,7 @@ prom_textfile_job_up 0
     async def start_line(self):
         monitoring_count = monitoring(self.config['daemon'])
         while True:
-            logging.info(self.config)
+            logging.info(redact(self.config))
             # 获取监控数据
             metric_data = await self.__get_metrics()
             logging.debug('row metric data : {}'.format(metric_data))
@@ -652,7 +722,7 @@ prom_textfile_job_up 0
                 break
 
 async def run(config, prom_path, buffer_path, state_path):
-    logging.debug('config : {}, prom_path: {}'.format(config,prom_path))
+    logging.debug('config : {}, prom_path: {}'.format(redact(config), prom_path))
     p = prom_metrics(config, prom_path, buffer_path, state_path)
     await p.start_line()
 
@@ -668,7 +738,7 @@ def config_glob(config_path):
 
 async def main(config_path, prom_path,daemon, buffer_path=DEFAULT_BUFFER_PATH, state_path=DEFAULT_STATE_PATH):
     config_data = config(config_path).config_files()
-    logging.info('start config:{}'.format(config_data))
+    logging.info('start config:{}'.format([redact(c) for c in config_data]))
     if not config_data:
         logging.warning('no job found in config {}'.format(config_path))
     background_tasks = set()

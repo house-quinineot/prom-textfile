@@ -389,6 +389,38 @@ class TestAuth(RemoteWriteServerMixin, unittest.TestCase):
                    good={'prometheus_bearer_token': 'tok', 'prometheus_username': 'u', 'prometheus_password': 'p'},
                    bad={'prometheus_username': 'u', 'prometheus_password': 'p'})
 
+    def secret_file(self, content):
+        path = os.path.join(self.tmp.name, 'secret-' + str(len(os.listdir(self.tmp.name))))
+        with open(path, 'w') as f:
+            f.write(content)
+        return path
+
+    def test_password_file(self):
+        self.check(basic('u', 'p:w'),
+                   good={'prometheus_username': 'u', 'prometheus_password_file': self.secret_file('p:w\n')},
+                   bad={'prometheus_username': 'u', 'prometheus_password_file': self.secret_file('wrong\n')})
+
+    def test_bearer_token_file(self):
+        self.check('Bearer tok', good={'prometheus_bearer_token_file': self.secret_file('tok\n')},
+                   bad={'prometheus_bearer_token_file': self.secret_file('wrong')})
+
+    def test_token_file_reread_each_flush(self):
+        """token 文件更新后下一次上传就用新 token，不用重启"""
+        _RemoteWriteHandler.auth = 'Bearer new'
+        path = self.secret_file('old')
+        rw = self.make(prometheus_bearer_token_file=path)
+        self.save(rw, 1)
+        self.assertEqual(rw.flush(), (0, 1, 0))
+        with open(path, 'w') as f:
+            f.write('new\n')
+        self.assertEqual(rw.flush(), (1, 0, 0))
+
+    def test_missing_token_file_keeps_buffer(self):
+        rw = self.make(prometheus_bearer_token_file=os.path.join(self.tmp.name, 'nope'))
+        self.save(rw, 1)
+        self.assertEqual(rw.flush(), (0, 1, 0))
+        self.assertEqual(_RemoteWriteHandler.requests, [])
+
     def test_config_file_auth(self):
         """从 ini 读取认证配置，cron 模式跑 main()"""
         for server_auth, conf in (
