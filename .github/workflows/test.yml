@@ -1,15 +1,15 @@
 name: test
 
-# 快速测试：push 到非 main 分支时跑；pull request 跑 full.yml 完整测试
+# GitHub CI only on main/pre/v* tags (Kasen 2026-12-28). Branch and PR checks run on Forgejo.
 on:
-  push:
-    branches-ignore: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   unittest:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_call' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/pre' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
