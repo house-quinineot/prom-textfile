@@ -1,10 +1,9 @@
 name: full test
 
-# 完整测试：pull request、合并到 main、手动触发
+# GitHub CI only on main/pre/v* tags (Kasen 2026-12-28). Branch and PR checks run on Forgejo.
 on:
   push:
     branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -13,6 +12,7 @@ permissions:
 jobs:
   python-versions:
     name: list python versions
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_call' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/pre' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -49,6 +49,7 @@ jobs:
 
   distro:
     name: ${{ matrix.image }}
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_call' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/pre' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     container: ${{ matrix.image }}
